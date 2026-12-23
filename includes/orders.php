@@ -81,10 +81,36 @@ function cart_totals(array $items, string $zone = 'inside', string $coupon = '')
 /* ---------- placing orders ---------- */
 function new_order_no(): string { do { $n = 'MS' . date('ymd') . strtoupper(substr(bin2hex(random_bytes(3)), 0, 5)); } while (val('SELECT id FROM orders WHERE order_no = ?', [$n])); return $n; }
 
+function ensure_customer_record(array $cust): int {
+    $email = strtolower(trim($cust['email']));
+    $existing = one("SELECT * FROM users WHERE role = 'customer' AND LOWER(email) = ?", [$email]);
+    if ($existing) {
+        $updates = [];
+        if (trim((string)$existing['name']) === '' || stripos((string)$existing['name'], 'guest') === 0) $updates['name'] = trim($cust['name']);
+        if (trim((string)$existing['phone']) === '') $updates['phone'] = trim($cust['phone']) ?: null;
+        if (trim((string)$existing['address']) === '') $updates['address'] = trim($cust['address'] ?? '');
+        if (trim((string)$existing['city']) === '') $updates['city'] = trim($cust['city'] ?? '');
+        if ($updates) update('users', $updates, 'id = ?', [(int)$existing['id']]);
+        return (int)$existing['id'];
+    }
+    return insert('users', [
+        'role' => 'customer',
+        'name' => trim($cust['name']),
+        'email' => $email,
+        'phone' => trim($cust['phone']) ?: null,
+        'address' => trim($cust['address'] ?? ''),
+        'city' => trim($cust['city'] ?? ''),
+        'password_hash' => password_hash(bin2hex(random_bytes(24)), PASSWORD_DEFAULT),
+        'password_reset_required' => 1,
+        'status' => 'active',
+    ]);
+}
+
 function place_order(array $cust, array $items, string $zone, string $payMethod, string $payRef, string $couponCode, ?int $customerId): array {
     $pdo = db();
     $pdo->beginTransaction();
     try {
+        if (!$customerId) $customerId = ensure_customer_record($cust);
         $fresh = [];
         foreach ($items as $it) {
             $p = one('SELECT p.*, v.commission_rate, v.status vs FROM products p JOIN vendors v ON v.id = p.vendor_id WHERE p.id = ? FOR UPDATE', [$it['id']]);

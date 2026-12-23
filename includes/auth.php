@@ -28,6 +28,12 @@ function current_vendor(): ?array {
 function require_role(string $role): array {
     $u = current_user($role);
     if (!$u) redirect($role === 'customer' ? 'login.php?next=' . urlencode($_SERVER['REQUEST_URI'] ?? '') : $role . '/login.php');
+    if ($role === 'customer') {
+        q(
+            'UPDATE orders SET customer_id = ? WHERE customer_id IS NULL AND LOWER(email) = ?',
+            [$u['id'], strtolower(trim($u['email']))]
+        );
+    }
     if ($role === 'vendor') {
         $v = current_vendor();
         if (!$v || $v['status'] !== 'active') { unset($_SESSION['uid']['vendor']); flash('error', 'Your vendor account is suspended. Please contact the marketplace admin.'); redirect('vendor/login.php'); }
@@ -94,6 +100,12 @@ function attempt_login(string $role, string $email, string $pass): array {
     if (password_needs_rehash($u['password_hash'], PASSWORD_DEFAULT)) update('users', ['password_hash' => password_hash($pass, PASSWORD_DEFAULT)], 'id = ?', [$u['id']]);
     update('users', ['last_login' => now()], 'id = ?', [$u['id']]);
     login_session($role, (int)$u['id']);
+    if ($role === 'customer') {
+        q(
+            'UPDATE orders SET customer_id = ? WHERE customer_id IS NULL AND LOWER(email) = ?',
+            [$u['id'], $email]
+        );
+    }
     log_activity('login', ucfirst($role) . ' signed in', (int)$u['id'], $role);
     return [true, ''];
 }

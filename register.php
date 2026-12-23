@@ -17,12 +17,27 @@ if (is_post()) {
         $pw = (string)($_POST['password'] ?? '');
         if ($customer['name'] === '') $errors[] = 'Enter your name.';
         if (!valid_email($customer['email'])) $errors[] = 'Enter a valid email address.';
-        elseif (val('SELECT id FROM users WHERE email = ?', [$customer['email']])) $errors[] = 'An account with this email already exists. Try signing in.';
+        else {
+            $existing = one('SELECT id, password_reset_required FROM users WHERE email = ? AND role = ?', [$customer['email'], 'customer']);
+            if ($existing && (int)$existing['password_reset_required'] !== 1) $errors[] = 'An account with this email already exists. Try signing in.';
+        }
         if ($customer['phone'] !== '' && !valid_phone($customer['phone'])) $errors[] = 'Enter a valid phone number.';
         if ($e = strong_password($pw)) $errors[] = $e;
         if ($pw !== ($_POST['password2'] ?? '')) $errors[] = 'Passwords do not match.';
         if (!$errors) {
-            $id = insert('users', ['role' => 'customer', 'name' => $customer['name'], 'email' => $customer['email'], 'phone' => $customer['phone'] ?: null, 'password_hash' => password_hash($pw, PASSWORD_DEFAULT)]);
+            $existing = one('SELECT id, password_reset_required FROM users WHERE email = ? AND role = ?', [$customer['email'], 'customer']);
+            if ($existing && (int)$existing['password_reset_required'] === 1) {
+                $id = (int)$existing['id'];
+                update('users', [
+                    'name' => $customer['name'],
+                    'phone' => $customer['phone'] ?: null,
+                    'password_hash' => password_hash($pw, PASSWORD_DEFAULT),
+                    'password_reset_required' => 0,
+                    'status' => 'active',
+                ], 'id = ?', [$id]);
+            } else {
+                $id = insert('users', ['role' => 'customer', 'name' => $customer['name'], 'email' => $customer['email'], 'phone' => $customer['phone'] ?: null, 'password_hash' => password_hash($pw, PASSWORD_DEFAULT)]);
+            }
             login_session('customer', $id);
             send_mail($customer['email'], 'Welcome to ' . site_name(), email_html('Welcome, ' . explode(' ', $customer['name'])[0] . '!', '<p>Your account is ready. Start exploring thousands of products from verified sellers.</p>', 'Start shopping', abs_url('')));
             flash('success', 'Account created. Welcome!');
